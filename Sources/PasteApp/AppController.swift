@@ -124,7 +124,11 @@ final class AppController {
             case .skipped:
                 break
             case .inserted, .touched:
-                if panel.isVisible { viewModel.refetch() }
+                // A copy that lands while the panel is already open (or races
+                // show() inside the 150 ms poll window) must move the
+                // selection to the newest clip; replaceClips would otherwise
+                // keep following the previously selected card instead.
+                if panel.isVisible { viewModel.refetch(resetSelection: true) }
                 refreshStatus()
             }
         } catch {

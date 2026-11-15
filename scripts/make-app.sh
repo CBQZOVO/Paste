@@ -2,9 +2,21 @@
 # Build a runnable .app bundle from the SwiftPM executable. SwiftPM does not
 # produce bundles, but global hotkeys, the status item and Accessibility
 # permission all behave more predictably from a real signed app.
+#
+# Two hard rules learned the hard way:
+# 1. `swift build --show-bin-path` only PRINTS the path, it never builds.
+#    Packaging from that path alone ships whatever stale binary is lying
+#    there. So we always run a real build first.
+# 2. SwiftPM's up-to-date check cannot be trusted blindly; wipe the Release
+#    products before building so every run is a fresh compile.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Force a full recompile of the release products. Dependency checkouts and
+# the debug configuration stay cached; only Release output is discarded.
+rm -rf .build/release .build/out/Products/Release
+
+swift build -c release --product PasteApp
 BIN="$(swift build -c release --product PasteApp --show-bin-path)"
 
 if [ ! -f AppIcon.icns ]; then

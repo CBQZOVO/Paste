@@ -133,7 +133,8 @@ final class PanelWindow {
         NSApplication.shared.activate()
         NSRunningApplication.current.activate(options: [])
         panel.setFrame(rect.insetBy(dx: 8, dy: 0), display: true)
-        viewModel.refetch()
+        viewModel.showTick += 1
+        viewModel.refetch(resetSelection: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeKey()
         // Clear any leftover field editor from a previous search.

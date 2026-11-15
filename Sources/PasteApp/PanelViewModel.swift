@@ -16,6 +16,9 @@ final class PanelViewModel: ObservableObject {
     @Published var toast: String?
     @Published var currentBoard: Int64?
     @Published var focusSearchTick = 0
+    /// Incremented on every show so the card strip rebuilds and its scroll
+    /// offset returns to the first card instead of remembering the last visit.
+    @Published var showTick = 0
     @Published var searchFocused = false
     @Published var searchExpanded = false
 
@@ -53,7 +56,7 @@ final class PanelViewModel: ObservableObject {
 
     // MARK: - Queries
 
-    func refetch() {
+    func refetch(resetSelection: Bool = false) {
         do {
             let filter: PinboardFilter = currentBoard.map { .board($0) } ?? .history
             let clips = try store.listClips(
@@ -65,6 +68,11 @@ final class PanelViewModel: ObservableObject {
             )
             var next = state
             PanelLogic.replaceClips(&next, clips)
+            if resetSelection {
+                // Opening the panel must land on the newest clip, not on the
+                // item the user happened to be browsing last time.
+                next.selection = 0
+            }
             state = next
             pinboards = (try? store.listPinboards()) ?? []
         } catch {

@@ -115,7 +115,7 @@ private struct ToolbarView: View {
                         )
                 }
                 Button { addingBoard = true } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: "plus").iconHitTarget()
                 }
                 .buttonStyle(.plain)
             }
@@ -128,7 +128,7 @@ private struct ToolbarView: View {
             HStack {
                 Spacer()
                 Button { moreOpen.toggle() } label: {
-                    Image(systemName: "ellipsis")
+                    Image(systemName: "ellipsis").iconHitTarget()
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(moreOpen ? Color.accentColor : PanelPalette.secondary(scheme))
@@ -163,7 +163,7 @@ private struct ToolbarView: View {
                         vm.setQuery("")
                         vm.searchExpanded = false
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
+                        Image(systemName: "xmark.circle.fill").iconHitTarget()
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(PanelPalette.secondary(scheme))
@@ -175,11 +175,22 @@ private struct ToolbarView: View {
             .frame(width: 180)
         } else {
             Button { vm.searchExpanded = true } label: {
-                Image(systemName: "magnifyingglass")
+                Image(systemName: "magnifyingglass").iconHitTarget()
             }
             .buttonStyle(.plain)
             .foregroundStyle(PanelPalette.secondary(scheme))
         }
+    }
+}
+
+/// Bare SF Symbol buttons are a few points tall — the "ellipsis" glyph is
+/// roughly 13x6. A click two or three points off lands on the panel
+/// background and dies silently, which reads as "the button does not
+/// respond". Give every icon-only toolbar button a real 28x28 hit target.
+private extension Image {
+    func iconHitTarget() -> some View {
+        frame(width: 28, height: 28)
+            .contentShape(Rectangle())
     }
 }
 
@@ -245,11 +256,13 @@ private struct ConfirmBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(message).font(.system(size: 12))
-            Spacer()
+            // Buttons sit right after the message instead of hugging the
+            // right edge: on a wide screen the far end is out of reach.
             Button("取消", action: onCancel).buttonStyle(.borderless)
             Button(confirmLabel, action: onConfirm)
                 .buttonStyle(.borderless)
                 .foregroundStyle(.red)
+            Spacer()
         }
         .padding(.horizontal, 16)
         .frame(height: 32)

@@ -60,6 +60,10 @@ struct CardStripView: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
                 }
+                // The panel window stays alive while hidden, so the ScrollView
+                // keeps its offset. Rebuilding it on every show resets the
+                // strip to the first card.
+                .id(vm.showTick)
                 // Wheel events are reinterpreted as selection changes, so
                 // the strip never scrolls by itself. Only the selected id
                 // and the list size are observed: typing in the search field
