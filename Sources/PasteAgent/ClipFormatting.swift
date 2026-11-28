@@ -45,6 +45,17 @@ public enum ClipFormatting {
         }
     }
 
+    /// Card previews only show ~6 lines; passing a multi-megabyte string into
+    /// SwiftUI's Text forces full-string layout on the main thread. Truncate
+    /// to a small prefix so massive clips render instantaneously.
+    public static let previewTextLimit = 600
+
+    public static func previewText(for clip: Clip, limit: Int = previewTextLimit) -> String {
+        guard let raw = clip.text, !raw.isEmpty else { return "" }
+        guard limit > 0, raw.count > limit else { return raw }
+        return String(raw.prefix(limit)) + "…"
+    }
+
     /// SwiftUI lays out a Text in one pass, so a multi-megabyte clipboard
     /// payload would freeze the panel. The overlay shows a bounded prefix.
     public static let detailTextLimit = 100_000

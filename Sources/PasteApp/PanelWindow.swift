@@ -27,12 +27,22 @@ private struct KeyEventInfo: Sendable {
 private struct WheelEventInfo: Sendable {
     let deltaX: Double
     let deltaY: Double
+    let scrollingDeltaX: Double
+    let scrollingDeltaY: Double
+    let hasPreciseDeltas: Bool
+    let resetsAccumulator: Bool
     let mouseX: Double
     let mouseY: Double
 
     init(_ event: NSEvent) {
         deltaX = Double(event.deltaX)
         deltaY = Double(event.deltaY)
+        scrollingDeltaX = Double(event.scrollingDeltaX)
+        scrollingDeltaY = Double(event.scrollingDeltaY)
+        hasPreciseDeltas = event.hasPreciseScrollingDeltas
+        resetsAccumulator = event.phase == .began
+            || event.phase == .ended
+            || event.phase == .cancelled
         let point = NSEvent.mouseLocation
         mouseX = Double(point.x)
         mouseY = Double(point.y)
@@ -55,8 +65,8 @@ private final class KeyPanel: NSPanel {
 /// NSScreen.visibleFrame, which already excludes the Dock and menu bar.
 @MainActor
 final class PanelWindow {
-    /// Toolbar + card row fit comfortably in 300pt.
-    private static let panelHeight: CGFloat = 300
+    /// Toolbar + card row fit comfortably in 316pt.
+    private static let panelHeight: CGFloat = 316
 
     private let panel: KeyPanel
     private let viewModel: PanelViewModel
@@ -68,6 +78,8 @@ final class PanelWindow {
     private var shownAt = Date.distantPast
     private var wheelAccumulator: CGFloat = 0
     private var lastWheelStep = Date.distantPast
+    private var isShowing = false
+    private var hideGeneration = 0
 
     init(viewModel: PanelViewModel) {
         self.viewModel = viewModel
@@ -82,7 +94,7 @@ final class PanelWindow {
         panel.level = .floating
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false
+        panel.hasShadow = true
         panel.hidesOnDeactivate = false
         // NSPanel defaults to becomesKeyOnlyIfNeeded = true, which stops it
         // from ever taking key status on its own.
@@ -94,7 +106,7 @@ final class PanelWindow {
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 14
+        effect.layer?.cornerRadius = 16
         effect.layer?.masksToBounds = true
         let hosting = NSHostingView(rootView: PanelRootView(vm: viewModel))
         hosting.wantsLayer = true
@@ -115,30 +127,53 @@ final class PanelWindow {
         }
     }
 
-    var isVisible: Bool { panel.isVisible }
+    var isVisible: Bool { isShowing && panel.isVisible }
 
     func show() {
         guard let screen = Self.screenWithCursor() ?? NSScreen.main else { return }
+        let position = viewModel.settings.panelPosition
         let rect = PanelGeometry.frame(
             visible: screen.visibleFrame,
             panelHeight: Self.panelHeight,
-            position: viewModel.settings.panelPosition
+            position: position
         )
+        let finalRect = rect.insetBy(dx: 8, dy: 0)
+        let slideOffset: CGFloat
+        switch position {
+        case "top": slideOffset = 14
+        case "bottom": slideOffset = -14
+        default: slideOffset = 0
+        }
+        let startRect = finalRect.offsetBy(dx: 0, dy: slideOffset)
+
         // Activate BEFORE asking the panel to become key: an inactive app
         // cannot own a key window. Activation is asynchronous, so makeKey is
         // also repeated on the next run-loop turn.
+        hideGeneration += 1
+        isShowing = true
         shownAt = Date()
         wheelAccumulator = 0
         lastWheelStep = .distantPast
         NSApplication.shared.activate()
         NSRunningApplication.current.activate(options: [])
-        panel.setFrame(rect.insetBy(dx: 8, dy: 0), display: true)
-        viewModel.showTick += 1
+
         viewModel.refetch(resetSelection: true)
+        viewModel.showTick += 1
+
+        panel.alphaValue = 0
+        panel.setFrame(startRect, display: false)
         panel.makeKeyAndOrderFront(nil)
         panel.makeKey()
         // Clear any leftover field editor from a previous search.
         _ = panel.makeFirstResponder(nil)
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.16
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+            panel.animator().alphaValue = 1
+            panel.animator().setFrame(finalRect, display: true)
+        }
+
         NSLog("[paste] panel shown; keyWindow=%d", panel.isKeyWindow ? 1 : 0)
         installFocusWatch()
         DispatchQueue.main.async { [weak self] in
@@ -147,12 +182,33 @@ final class PanelWindow {
         }
     }
 
-    func hide() {
+    func hide(animated: Bool = true) {
         removeFocusWatch()
-        panel.orderOut(nil)
-        // Clear search, focus and the detail overlay so a stale state cannot
-        // change what Esc or a letter key does on the next open.
-        viewModel.resetForHide()
+        isShowing = false
+        hideGeneration += 1
+        let gen = hideGeneration
+
+        guard animated, panel.isVisible else {
+            panel.orderOut(nil)
+            panel.alphaValue = 1
+            // Clear search, focus and the detail overlay so a stale state cannot
+            // change what Esc or a letter key does on the next open.
+            viewModel.resetForHide()
+            return
+        }
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.10
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.hideGeneration == gen, !self.isShowing else { return }
+                self.panel.orderOut(nil)
+                self.panel.alphaValue = 1
+                self.viewModel.resetForHide()
+            }
+        }
     }
 
     /// Auto-hide triggers plus keyboard/wheel monitors. Global monitors see
@@ -258,20 +314,32 @@ final class PanelWindow {
     // MARK: - Wheel
 
     /// One wheel "step" moves the selection exactly like Left/Right.
-    /// Trackpad events arrive as many tiny deltas, so accumulate to a
-    /// threshold and rate-limit to one step per 80ms; otherwise inertia
-    /// would skip half the history in a single swipe.
+    /// Trackpad events carry pixel-based `scrollingDelta` values while mouse
+    /// wheels use discrete `delta` ticks; separate thresholds + gesture phase
+    /// resets keep trackpad swipes crisp without sluggish inertia carryover.
     private func handleWheel(_ info: WheelEventInfo) -> Bool {
         guard panel.frame.contains(NSPoint(x: info.mouseX, y: info.mouseY)) else {
             return false
         }
-        let primary = abs(info.deltaX) > abs(info.deltaY) ? info.deltaX : info.deltaY
+        if info.resetsAccumulator {
+            wheelAccumulator = 0
+        }
+        let primary: Double
+        let threshold: CGFloat
+        if info.hasPreciseDeltas {
+            primary = abs(info.scrollingDeltaX) > abs(info.scrollingDeltaY)
+                ? info.scrollingDeltaX : info.scrollingDeltaY
+            threshold = 26
+        } else {
+            primary = abs(info.deltaX) > abs(info.deltaY) ? info.deltaX : info.deltaY
+            threshold = 0.5
+        }
         guard abs(primary) > 0.001 else { return false }
 
         wheelAccumulator += CGFloat(primary)
         let now = Date()
-        guard now.timeIntervalSince(lastWheelStep) >= 0.08,
-              abs(wheelAccumulator) >= 0.5 else { return true }
+        guard now.timeIntervalSince(lastWheelStep) >= 0.055,
+              abs(wheelAccumulator) >= threshold else { return true }
 
         var direction = wheelAccumulator > 0 ? -1 : 1
         if viewModel.settings.wheelDirection == "natural" { direction = -direction }

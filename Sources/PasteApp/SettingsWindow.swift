@@ -9,7 +9,7 @@ final class SettingsWindow {
 
     init(viewModel: PanelViewModel) {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 620, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 580, height: 540),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -42,39 +42,62 @@ private struct SettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(spacing: 0) {
             Form {
-                TextField("全局快捷键", text: $draft.hotkey)
-                Toggle("快速粘贴（⌘1…⌘9）", isOn: $draft.quickPaste)
-                Picker("面板位置", selection: $draft.panelPosition) {
-                    Text("顶部").tag("top")
-                    Text("居中").tag("center")
-                    Text("底部").tag("bottom")
+                Section("常规与快捷键") {
+                    TextField("全局快捷键", text: $draft.hotkey)
+                    Toggle("快速粘贴（⌘1…⌘9）", isOn: $draft.quickPaste)
+                    Toggle("默认粘贴纯文本", isOn: $draft.alwaysPlainText)
+                    Toggle("开机启动", isOn: $draft.autostart)
+                        .disabled(!LaunchAtLogin.isAvailable)
+                        .help(LaunchAtLogin.isAvailable
+                              ? "由 macOS 登录项管理"
+                              : "仅打包为 .app 后可用")
                 }
-                Picker("搜索语法", selection: $draft.searchMode) {
-                    Text("普通").tag("plain")
-                    Text("通配符").tag("wildcard")
-                    Text("正则").tag("regex")
-                }
-                Picker("滚轮方向", selection: $draft.wheelDirection) {
-                    Text("默认").tag("default")
-                    Text("自然").tag("natural")
-                }
-                TextField("历史上限（0 = 不限）", value: $draft.maxClips, format: .number)
-                TextField("自动删除天数（0 = 永久）", value: $draft.retentionDays, format: .number)
-                Toggle("默认粘贴纯文本", isOn: $draft.alwaysPlainText)
-                Toggle("开机启动", isOn: $draft.autostart)
-                    .disabled(!LaunchAtLogin.isAvailable)
-                    .help(LaunchAtLogin.isAvailable
-                          ? "由 macOS 登录项管理"
-                          : "仅打包为 .app 后可用")
-            }
 
-            Text("排除应用（每行一个可执行名）").font(.caption)
-            TextEditor(text: $excludedText)
-                .font(.system(.body, design: .monospaced))
-                .frame(height: 72)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(.secondary.opacity(0.4)))
+                Section("面板与交互") {
+                    Picker("面板位置", selection: $draft.panelPosition) {
+                        Text("顶部").tag("top")
+                        Text("居中").tag("center")
+                        Text("底部").tag("bottom")
+                    }
+                    Picker("搜索语法", selection: $draft.searchMode) {
+                        Text("普通").tag("plain")
+                        Text("通配符").tag("wildcard")
+                        Text("正则").tag("regex")
+                    }
+                    Picker("滚轮方向", selection: $draft.wheelDirection) {
+                        Text("默认").tag("default")
+                        Text("自然").tag("natural")
+                    }
+                }
+
+                Section("历史与隐私") {
+                    TextField("历史上限（0 = 不限）", value: $draft.maxClips, format: .number)
+                    TextField("自动删除天数（0 = 永久）", value: $draft.retentionDays, format: .number)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("排除应用（每行一个可执行名）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextEditor(text: $excludedText)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(height: 76)
+                            .scrollContentBackground(.hidden)
+                            .padding(4)
+                            .background(
+                                Color(nsColor: .textBackgroundColor),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(.secondary.opacity(0.25), lineWidth: 1)
+                            )
+                    }
+                }
+            }
+            .formStyle(.grouped)
+
+            Divider()
 
             HStack {
                 Text(statusMessage ?? "保存后热键会立即重新注册")
@@ -83,10 +106,12 @@ private struct SettingsView: View {
                 Spacer()
                 Button("保存") { save() }
                     .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
-        .padding(20)
-        .frame(width: 620, height: 500)
+        .frame(width: 580, height: 540)
         // Only `paused` can change from outside this window (the tray menu).
         // Replacing the whole draft would discard unsaved edits.
         .onChange(of: vm.settings.paused) { _, value in draft.paused = value }

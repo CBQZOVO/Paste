@@ -9,6 +9,7 @@ struct PanelRootView: View {
     @State private var addingBoard = false
     @State private var newBoard = ""
     @State private var moreOpen = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,10 +19,15 @@ struct PanelRootView: View {
                 newBoard: $newBoard,
                 moreOpen: $moreOpen
             )
-            // Only one secondary bar at a time: the panel is 300pt tall and
-            // stacked bars would squeeze the card previews into nothing.
+            Rectangle()
+                .fill(PanelPalette.divider(scheme))
+                .frame(height: 1)
+
+            // Only one secondary bar at a time: stacked bars would squeeze
+            // the card previews into nothing.
             if moreOpen && !confirmClear && !addingBoard {
                 MoreBar(vm: vm, confirmClear: $confirmClear)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
             if confirmClear {
                 ConfirmBar(message: "清空全部历史？置顶项会保留", confirmLabel: "清空") {
@@ -30,6 +36,7 @@ struct PanelRootView: View {
                 } onCancel: {
                     confirmClear = false
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             } else if addingBoard {
                 NewBoardBar(text: $newBoard) {
                     vm.createPinboard(name: newBoard)
@@ -39,32 +46,62 @@ struct PanelRootView: View {
                     newBoard = ""
                     addingBoard = false
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
+
             HStack(spacing: 0) {
                 if vm.state.sidebarOpen {
                     SidebarView(vm: vm)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                    Rectangle()
+                        .fill(PanelPalette.divider(scheme))
+                        .frame(width: 1)
                 }
                 CardStripView(vm: vm)
             }
         }
+        .animation(.snappy(duration: 0.18), value: moreOpen)
+        .animation(.snappy(duration: 0.18), value: confirmClear)
+        .animation(.snappy(duration: 0.18), value: addingBoard)
+        .animation(.snappy(duration: 0.18), value: vm.state.sidebarOpen)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.clear)
         .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(PanelPalette.panelBorder(scheme), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .overlay {
             if let clip = vm.detailClip {
-                DetailOverlay(clip: clip, onClose: { vm.closeDetail() })
+                DetailOverlay(
+                    clip: clip,
+                    onCopy: { vm.copySelected() },
+                    onPaste: { vm.pasteSelected() },
+                    onClose: { vm.closeDetail() }
+                )
+                .transition(.opacity.animation(.easeOut(duration: 0.14)))
             }
         }
         .overlay(alignment: .bottom) {
             if let toast = vm.toast {
-                Text(toast)
-                    .font(.caption)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
-                    .foregroundStyle(.white)
-                    .padding(.bottom, 12)
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.accentColor)
+                    Text(toast)
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(.black.opacity(0.80), in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+                .padding(.bottom, 14)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
+        .animation(.snappy(duration: 0.18), value: vm.toast)
     }
 }
 
@@ -84,40 +121,26 @@ private struct ToolbarView: View {
 
     var body: some View {
         ZStack {
-            HStack(spacing: 12) {
-                Button {
+            HStack(spacing: 6) {
+                BoardTabButton(
+                    title: "剪贴板",
+                    dotColor: vm.paused ? .orange : .red,
+                    active: vm.currentBoard == nil
+                ) {
                     vm.setBoard(nil)
-                } label: {
-                    HStack(spacing: 5) {
-                        Circle().fill(Color.red).frame(width: 5, height: 5)
-                        Text("剪贴板")
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(
-                        vm.currentBoard == nil ? PanelPalette.chip(scheme) : Color.clear,
-                        in: Capsule()
-                    )
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(
-                    vm.currentBoard == nil
-                        ? PanelPalette.primary(scheme)
-                        : PanelPalette.secondary(scheme)
-                )
                 ForEach(vm.pinboards, id: \.id) { board in
-                    Button(board.name) { vm.setBoard(board.id) }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(
-                            vm.currentBoard == board.id
-                                ? PanelPalette.primary(scheme)
-                                : PanelPalette.secondary(scheme)
-                        )
+                    BoardTabButton(
+                        title: board.name,
+                        dotColor: nil,
+                        active: vm.currentBoard == board.id
+                    ) {
+                        vm.setBoard(board.id)
+                    }
                 }
-                Button { addingBoard = true } label: {
-                    Image(systemName: "plus").iconHitTarget()
+                ToolbarIconButton(systemName: "plus", active: addingBoard) {
+                    addingBoard.toggle()
                 }
-                .buttonStyle(.plain)
             }
 
             HStack {
@@ -125,29 +148,42 @@ private struct ToolbarView: View {
                 Spacer()
             }
 
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
-                Button { moreOpen.toggle() } label: {
-                    Image(systemName: "ellipsis").iconHitTarget()
+                if vm.paused {
+                    Button { vm.onTogglePause?() } label: {
+                        HStack(spacing: 4) {
+                            Circle().fill(Color.orange).frame(width: 6, height: 6)
+                            Text("已暂停")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Color.orange.opacity(0.16), in: Capsule())
+                        .foregroundStyle(Color.orange)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(moreOpen ? Color.accentColor : PanelPalette.secondary(scheme))
+                ToolbarIconButton(systemName: "ellipsis", active: moreOpen) {
+                    moreOpen.toggle()
+                }
             }
         }
         .font(.system(size: 12))
         .foregroundStyle(PanelPalette.primary(scheme))
         .padding(.horizontal, 16)
         .frame(height: 44)
-        .background(.ultraThinMaterial)
+        .animation(.snappy(duration: 0.18), value: vm.searchExpanded)
     }
 
     @ViewBuilder
     private var searchArea: some View {
         if vm.searchExpanded || !vm.state.query.isEmpty {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(PanelPalette.secondary(scheme))
-                TextField("搜索", text: Binding(
+                TextField("搜索剪贴板…", text: Binding(
                     get: { vm.state.query },
                     set: { vm.setQuery($0) }
                 ))
@@ -163,34 +199,101 @@ private struct ToolbarView: View {
                         vm.setQuery("")
                         vm.searchExpanded = false
                     } label: {
-                        Image(systemName: "xmark.circle.fill").iconHitTarget()
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(PanelPalette.secondary(scheme))
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
+            .padding(.leading, 10)
+            .padding(.trailing, 6)
+            .frame(height: 28)
+            .frame(width: 196)
             .background(PanelPalette.chip(scheme), in: Capsule())
-            .frame(width: 180)
+            .overlay(
+                Capsule().stroke(
+                    focused ? Color.accentColor.opacity(0.6) : PanelPalette.cardStroke(scheme),
+                    lineWidth: 1
+                )
+            )
+            .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .leading)))
         } else {
-            Button { vm.searchExpanded = true } label: {
-                Image(systemName: "magnifyingglass").iconHitTarget()
+            ToolbarIconButton(systemName: "magnifyingglass", active: false) {
+                vm.searchExpanded = true
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(PanelPalette.secondary(scheme))
         }
     }
 }
 
-/// Bare SF Symbol buttons are a few points tall — the "ellipsis" glyph is
-/// roughly 13x6. A click two or three points off lands on the panel
-/// background and dies silently, which reads as "the button does not
-/// respond". Give every icon-only toolbar button a real 28x28 hit target.
-private extension Image {
-    func iconHitTarget() -> some View {
-        frame(width: 28, height: 28)
-            .contentShape(Rectangle())
+private struct BoardTabButton: View {
+    let title: String
+    let dotColor: Color?
+    let active: Bool
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let dotColor {
+                    Circle().fill(dotColor).frame(width: 5.5, height: 5.5)
+                }
+                Text(title)
+                    .font(.system(size: 12, weight: active ? .semibold : .regular))
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .background(
+                active
+                    ? PanelPalette.chipHover(scheme)
+                    : (hovered ? PanelPalette.chip(scheme) : Color.clear),
+                in: Capsule()
+            )
+            .foregroundStyle(
+                active ? PanelPalette.primary(scheme) : PanelPalette.secondary(scheme)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
+/// Bare SF Symbol buttons are only a few points tall; give every icon-only
+/// toolbar button a real 28x28 circular hit target with crisp hover feedback.
+private struct ToolbarIconButton: View {
+    let systemName: String
+    let active: Bool
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12.5, weight: .medium))
+                .frame(width: 28, height: 28)
+                .background(
+                    active
+                        ? Color.accentColor.opacity(0.16)
+                        : (hovered ? PanelPalette.chip(scheme) : Color.clear),
+                    in: Circle()
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(
+            active
+                ? Color.accentColor
+                : (hovered ? PanelPalette.primary(scheme) : PanelPalette.secondary(scheme))
+        )
+        .onHover { hovered = $0 }
     }
 }
 
@@ -207,26 +310,21 @@ private struct MoreBar: View {
     ]
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
             ForEach(filters, id: \.0) { label, kind in
+                let active = vm.state.kindFilter == kind
                 Button(label) { vm.setKind(kind) }
                     .buttonStyle(.plain)
-                    .font(.system(size: 10))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
+                    .font(.system(size: 11, weight: active ? .semibold : .regular))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
                     .background(
-                        vm.state.kindFilter == kind
-                            ? Color.accentColor
-                            : PanelPalette.chip(scheme),
+                        active ? Color.accentColor : PanelPalette.chip(scheme),
                         in: Capsule()
                     )
-                    .foregroundStyle(
-                        vm.state.kindFilter == kind
-                            ? Color.white
-                            : PanelPalette.secondary(scheme)
-                    )
+                    .foregroundStyle(active ? Color.white : PanelPalette.secondary(scheme))
             }
-            Divider().frame(height: 14)
+            Divider().frame(height: 14).padding(.horizontal, 4)
             Button(vm.paused ? "恢复采集" : "暂停采集") { vm.onTogglePause?() }
                 .buttonStyle(.borderless)
             Button("设置") { vm.onOpenSettings?() }.buttonStyle(.borderless)
@@ -236,10 +334,10 @@ private struct MoreBar: View {
                 .foregroundStyle(.red)
             Spacer()
         }
-        .font(.system(size: 11))
+        .font(.system(size: 11.5))
         .foregroundStyle(PanelPalette.primary(scheme))
         .padding(.horizontal, 16)
-        .frame(height: 32)
+        .frame(height: 34)
         .background(PanelPalette.chip(scheme))
     }
 }
@@ -255,7 +353,10 @@ private struct ConfirmBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(message).font(.system(size: 12))
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(.orange)
+            Text(message).font(.system(size: 12, weight: .medium))
             // Buttons sit right after the message instead of hugging the
             // right edge: on a wide screen the far end is out of reach.
             Button("取消", action: onCancel).buttonStyle(.borderless)
@@ -265,7 +366,7 @@ private struct ConfirmBar: View {
             Spacer()
         }
         .padding(.horizontal, 16)
-        .frame(height: 32)
+        .frame(height: 34)
         .background(PanelPalette.chip(scheme))
     }
 }
@@ -286,7 +387,7 @@ private struct NewBoardBar: View {
             Spacer()
         }
         .padding(.horizontal, 16)
-        .frame(height: 34)
+        .frame(height: 36)
         .background(PanelPalette.chip(scheme))
     }
 }
@@ -299,11 +400,24 @@ private struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button("历史") { vm.setBoard(nil) }.buttonStyle(.plain)
+            sidebarRow(title: "全部历史", active: vm.currentBoard == nil) {
+                vm.setBoard(nil)
+            }
             ForEach(vm.pinboards, id: \.id) { board in
-                HStack {
-                    Button(board.name) { vm.setBoard(board.id) }.buttonStyle(.plain)
-                    Button("×") { vm.deletePinboard(board.id) }.buttonStyle(.plain)
+                HStack(spacing: 4) {
+                    sidebarRow(title: board.name, active: vm.currentBoard == board.id) {
+                        vm.setBoard(board.id)
+                    }
+                    Button {
+                        vm.deletePinboard(board.id)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(PanelPalette.secondary(scheme))
                 }
             }
             Spacer()
@@ -311,8 +425,23 @@ private struct SidebarView: View {
         .font(.system(size: 12))
         .foregroundStyle(PanelPalette.primary(scheme))
         .padding(10)
-        .frame(width: 150)
-        .background(.ultraThinMaterial)
+        .frame(width: 152)
+    }
+
+    private func sidebarRow(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: active ? .semibold : .regular))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    active ? PanelPalette.chipHover(scheme) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -320,37 +449,56 @@ private struct SidebarView: View {
 
 private struct DetailOverlay: View {
     let clip: Clip
+    let onCopy: () -> Void
+    let onPaste: () -> Void
     let onClose: () -> Void
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         GeometryReader { geometry in
             let size = PanelGeometry.detailSize(available: geometry.size)
             ZStack {
-                Color.black.opacity(0.45).onTapGesture(perform: onClose)
+                Color.black.opacity(0.42).onTapGesture(perform: onClose)
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("完整内容").font(.headline)
-                        Spacer()
+                    HStack(spacing: 10) {
+                        Text(ClipFormatting.title(for: clip))
+                            .font(.system(size: 14, weight: .semibold))
                         Text(ClipFormatting.caption(for: clip))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Button("关闭") { onClose() }.buttonStyle(.borderless)
+                        Spacer()
+                        Button("复制", action: onCopy).buttonStyle(.borderless)
+                        Button("粘贴", action: onPaste).buttonStyle(.borderedProminent).controlSize(.small)
+                        Button("关闭", action: onClose).buttonStyle(.borderless)
                     }
-                    // The panel is only 300pt tall, so the box must shrink
-                    // with it. fixedSize(horizontal: false) makes long lines
-                    // (keys, URLs, base64) wrap at the available width
-                    // instead of being clipped on the right edge.
-                    ScrollView(.vertical) {
-                        Text(ClipFormatting.detailText(for: clip))
-                            .font(.system(.body, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                    Divider()
+                    if clip.kind == .image, let path = clip.imagePath {
+                        AsyncThumbnailView(path: path, maxPixel: 1200)
+                            .padding(8)
+                            .background(Checkerboard())
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    } else {
+                        // fixedSize(horizontal: false) makes long lines
+                        // (keys, URLs, base64) wrap at the available width
+                        // instead of being clipped on the right edge.
+                        ScrollView(.vertical) {
+                            Text(ClipFormatting.detailText(for: clip))
+                                .font(.system(size: 12.5, design: .monospaced))
+                                .lineSpacing(3)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
-                .padding(20)
+                .padding(18)
                 .frame(width: size.width, height: size.height)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(PanelPalette.panelBorder(scheme), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.28), radius: 18, y: 6)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

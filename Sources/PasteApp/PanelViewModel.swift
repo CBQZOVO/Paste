@@ -16,9 +16,12 @@ final class PanelViewModel: ObservableObject {
     @Published var toast: String?
     @Published var currentBoard: Int64?
     @Published var focusSearchTick = 0
-    /// Incremented on every show so the card strip rebuilds and its scroll
-    /// offset returns to the first card instead of remembering the last visit.
+    /// Incremented on every show so the card strip scrolls back to the first
+    /// card without tearing down and rebuilding the entire ScrollView.
     @Published var showTick = 0
+    /// Snapshot of "now" taken per refresh so cards do not call Date() inside
+    /// body and can skip diffing via Equatable.
+    @Published private(set) var referenceTimeMs: Int64 = Int64(Date().timeIntervalSince1970 * 1_000)
     @Published var searchFocused = false
     @Published var searchExpanded = false
 
@@ -73,8 +76,11 @@ final class PanelViewModel: ObservableObject {
                 // item the user happened to be browsing last time.
                 next.selection = 0
             }
-            state = next
-            pinboards = (try? store.listPinboards()) ?? []
+            referenceTimeMs = Int64(Date().timeIntervalSince1970 * 1_000)
+            if next != state { state = next }
+            let nextBoards = (try? store.listPinboards()) ?? []
+            if nextBoards != pinboards { pinboards = nextBoards }
+            ThumbnailCache.shared.prewarm(clips: clips.prefix(12))
         } catch {
             showToast("读取历史失败")
         }
@@ -142,13 +148,13 @@ final class PanelViewModel: ObservableObject {
     func select(index: Int) {
         var next = state
         next.selection = min(max(index, 0), max(0, state.clips.count - 1))
-        state = next
+        if next != state { state = next }
     }
 
     func move(_ delta: Int) {
         var next = state
         PanelLogic.move(&next, delta: delta)
-        state = next
+        if next != state { state = next }
     }
 
     func toggleDetail() {

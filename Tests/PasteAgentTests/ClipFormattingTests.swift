@@ -73,4 +73,13 @@ final class ClipFormattingTests: XCTestCase {
             "（图片文件已丢失）"
         )
     }
+
+    func testPreviewTextTruncatesHugePayloads() {
+        let short = ClipFormatting.previewText(for: clip(.text, text: "hello"), limit: 10)
+        XCTAssertEqual(short, "hello")
+        let long = ClipFormatting.previewText(
+            for: clip(.text, text: String(repeating: "x", count: 20)), limit: 8
+        )
+        XCTAssertEqual(long, "xxxxxxxx…")
+    }
 }

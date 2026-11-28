@@ -168,7 +168,7 @@ final class AppController {
            pid != ProcessInfo.processInfo.processIdentifier {
             Foreground.restore(pid: pid)
         }
-        panel.hide()
+        panel.hide(animated: false)
         previousPID = nil
         sendPasteKey()
     }
