@@ -146,7 +146,8 @@ private struct ToolbarView: View {
                 SearchFieldView(
                     search: vm.search,
                     onQueryChanged: { vm.scheduleSearch($0) },
-                    onClear: { vm.clearSearch(collapse: true) }
+                    onClear: { vm.clearSearch(collapse: true) },
+                    onSubmit: { vm.pasteSelected() }
                 )
                 Spacer()
             }
@@ -186,6 +187,7 @@ private struct SearchFieldView: View {
     @ObservedObject var search: SearchFieldModel
     let onQueryChanged: (String) -> Void
     let onClear: () -> Void
+    let onSubmit: () -> Void
 
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var scheme
@@ -201,6 +203,7 @@ private struct SearchFieldView: View {
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                         .focused($focused)
+                        .onSubmit(onSubmit)
                         .onAppear {
                             DispatchQueue.main.async { focused = true }
                         }

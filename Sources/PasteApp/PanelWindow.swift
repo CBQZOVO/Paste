@@ -55,6 +55,11 @@ private struct WheelEventInfo: Sendable {
 private final class KeyPanel: NSPanel {
     var keyHandler: ((KeyEventInfo) -> Bool)?
 
+    // Borderless panels default to canBecomeKey = false on macOS, which blocks
+    // TextField's field editor (NSTextView) and IME input from ever activating.
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, keyHandler?(KeyEventInfo(event)) == true { return }
         super.sendEvent(event)
@@ -356,11 +361,16 @@ final class PanelWindow {
         let ctrl = info.control
         let chars = info.characters
         // SwiftUI's TextField uses an NSTextView field editor. While one is
-        // editing (search box, new-board name), only Escape is ours — every
-        // other key must reach the field editor, or Return could never commit
-        // the board name and Cmd+C would clobber text selections.
-        let editing = panel.firstResponder is NSTextView
-        if editing && info.keyCode != 53 { return false }
+        // editing (search box, new-board name), yield every key except Escape
+        // (and even Escape while an IME has active marked text) so typing,
+        // candidate selection, Return and text-editing shortcuts work natively.
+        let textView = panel.firstResponder as? NSTextView
+        let editing = textView != nil
+        if editing {
+            if info.keyCode != 53 || textView?.hasMarkedText() == true {
+                return false
+            }
+        }
         let inSearch = viewModel.search.focused || editing
 
         switch info.keyCode {
