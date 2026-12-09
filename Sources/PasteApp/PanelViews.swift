@@ -116,7 +116,6 @@ private struct ToolbarView: View {
     @Binding var newBoard: String
     @Binding var moreOpen: Bool
 
-    @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -144,7 +143,11 @@ private struct ToolbarView: View {
             }
 
             HStack {
-                searchArea
+                SearchFieldView(
+                    search: vm.search,
+                    onQueryChanged: { vm.scheduleSearch($0) },
+                    onClear: { vm.clearSearch(collapse: true) }
+                )
                 Spacer()
             }
 
@@ -173,56 +176,72 @@ private struct ToolbarView: View {
         .foregroundStyle(PanelPalette.primary(scheme))
         .padding(.horizontal, 16)
         .frame(height: 44)
-        .animation(.snappy(duration: 0.18), value: vm.searchExpanded)
     }
+}
 
-    @ViewBuilder
-    private var searchArea: some View {
-        if vm.searchExpanded || !vm.state.query.isEmpty {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(PanelPalette.secondary(scheme))
-                TextField("搜索剪贴板…", text: Binding(
-                    get: { vm.state.query },
-                    set: { vm.setQuery($0) }
-                ))
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .focused($focused)
-                .onAppear { focused = true }
-                .onChange(of: vm.focusSearchTick) { _, _ in focused = true }
-                .onChange(of: focused) { _, value in vm.searchFocused = value }
-                .onDisappear { vm.searchFocused = false }
-                if !vm.state.query.isEmpty {
-                    Button {
-                        vm.setQuery("")
-                        vm.searchExpanded = false
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .frame(width: 22, height: 22)
-                            .contentShape(Rectangle())
+/// Isolated search input observing only `SearchFieldModel`. Keystrokes and IME
+/// composition stay completely local to this view without triggering a full
+/// PanelRootView / CardStripView diff.
+private struct SearchFieldView: View {
+    @ObservedObject var search: SearchFieldModel
+    let onQueryChanged: (String) -> Void
+    let onClear: () -> Void
+
+    @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Group {
+            if search.expanded || !search.text.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(PanelPalette.secondary(scheme))
+                    TextField("搜索剪贴板…", text: $search.text)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .focused($focused)
+                        .onAppear {
+                            DispatchQueue.main.async { focused = true }
+                        }
+                        .onChange(of: search.focusTick) { _, _ in
+                            DispatchQueue.main.async { focused = true }
+                        }
+                        .onChange(of: focused) { _, value in
+                            search.focused = value
+                        }
+                        .onChange(of: search.text) { _, value in
+                            onQueryChanged(value)
+                        }
+                        .onDisappear {
+                            search.focused = false
+                        }
+                    if !search.text.isEmpty {
+                        Button(action: onClear) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(PanelPalette.secondary(scheme))
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(PanelPalette.secondary(scheme))
                 }
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, 6)
-            .frame(height: 28)
-            .frame(width: 196)
-            .background(PanelPalette.chip(scheme), in: Capsule())
-            .overlay(
-                Capsule().stroke(
-                    focused ? Color.accentColor.opacity(0.6) : PanelPalette.cardStroke(scheme),
-                    lineWidth: 1
+                .padding(.leading, 10)
+                .padding(.trailing, 6)
+                .frame(height: 28)
+                .frame(width: 196)
+                .background(PanelPalette.chip(scheme), in: Capsule())
+                .overlay(
+                    Capsule().stroke(
+                        focused ? Color.accentColor.opacity(0.6) : PanelPalette.cardStroke(scheme),
+                        lineWidth: 1
+                    )
                 )
-            )
-            .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .leading)))
-        } else {
-            ToolbarIconButton(systemName: "magnifyingglass", active: false) {
-                vm.searchExpanded = true
+            } else {
+                ToolbarIconButton(systemName: "magnifyingglass", active: false) {
+                    search.expanded = true
+                }
             }
         }
     }

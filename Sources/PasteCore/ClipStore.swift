@@ -15,6 +15,7 @@ public struct DeletedClip: Equatable, Sendable {
 /// All reads and writes against paste.db. Queries bind every value through
 /// anonymous placeholders, and the schema is created on open if missing.
 public final class ClipStore {
+    public let databasePath: String
     private let db: SQLite
     /// A read-only open may see an older schema where some columns do not
     /// exist yet; those are selected as constants so diagnostics still work.
@@ -28,6 +29,7 @@ public final class ClipStore {
     /// `readOnly` is for diagnostics: it never runs PRAGMAs or DDL, so it can
     /// safely inspect the database of a running app.
     public init(path: String, readOnly: Bool = false) throws {
+        databasePath = path
         db = try SQLite(path: path, readOnly: readOnly)
         if readOnly {
             let hasIcon = ((try? db.rows(

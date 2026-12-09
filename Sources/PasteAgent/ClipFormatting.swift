@@ -52,8 +52,12 @@ public enum ClipFormatting {
 
     public static func previewText(for clip: Clip, limit: Int = previewTextLimit) -> String {
         guard let raw = clip.text, !raw.isEmpty else { return "" }
-        guard limit > 0, raw.count > limit else { return raw }
-        return String(raw.prefix(limit)) + "…"
+        guard limit > 0,
+              let end = raw.index(raw.startIndex, offsetBy: limit, limitedBy: raw.endIndex),
+              end < raw.endIndex else {
+            return raw
+        }
+        return String(raw[..<end]) + "…"
     }
 
     /// SwiftUI lays out a Text in one pass, so a multi-megabyte clipboard

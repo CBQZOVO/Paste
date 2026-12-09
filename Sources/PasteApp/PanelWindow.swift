@@ -361,12 +361,12 @@ final class PanelWindow {
         // the board name and Cmd+C would clobber text selections.
         let editing = panel.firstResponder is NSTextView
         if editing && info.keyCode != 53 { return false }
-        let inSearch = viewModel.searchFocused || editing
+        let inSearch = viewModel.search.focused || editing
 
         switch info.keyCode {
         case 53: // Escape
-            if inSearch && !viewModel.state.query.isEmpty {
-                viewModel.setQuery("")
+            if inSearch && viewModel.hasActiveQuery {
+                viewModel.clearSearch()
             } else if viewModel.state.detailClipId != nil {
                 viewModel.closeDetail()
             } else {
@@ -377,20 +377,20 @@ final class PanelWindow {
             viewModel.pasteSelected(plain: cmd || ctrl)
             return true
         case 49: // Space — full-content preview
-            if inSearch && !viewModel.state.query.isEmpty { return false }
+            if inSearch && viewModel.hasActiveQuery { return false }
             viewModel.toggleDetail()
             return true
         case 123, 124: // Left / Right
             // Only yield to caret movement when the search box actually has
             // text; a stale focus flag must not block card navigation.
-            if inSearch && !viewModel.state.query.isEmpty { return false }
+            if inSearch && viewModel.hasActiveQuery { return false }
             viewModel.move(info.keyCode == 123 ? -1 : 1)
             return true
         case 48: // Tab — cycle kind filter
             viewModel.cycleKind()
             return true
         case 51, 117: // Delete / Forward Delete
-            if inSearch && !viewModel.state.query.isEmpty { return false }
+            if inSearch && viewModel.hasActiveQuery { return false }
             viewModel.deleteSelected()
             return true
         default:

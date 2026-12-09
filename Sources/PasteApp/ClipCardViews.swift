@@ -87,11 +87,11 @@ struct CardStripView: View {
                             proxy.scrollTo(firstID, anchor: .leading)
                         }
                     }
-                    // Smoothly glide to the newly selected card on keyboard or
-                    // trackpad navigation. Only selectedID is observed so
-                    // typing in search does not yank scroll position.
-                    .onChange(of: selectedID) { _, newID in
-                        guard let newID else { return }
+                    // Smoothly glide to the newly selected card on explicit
+                    // keyboard or trackpad navigation only — never during
+                    // search result mutations over a LazyHStack.
+                    .onChange(of: vm.navigationTick) { _, _ in
+                        guard let newID = selectedID else { return }
                         withAnimation(.interactiveSpring(response: 0.22, dampingFraction: 0.86)) {
                             proxy.scrollTo(newID, anchor: .center)
                         }
