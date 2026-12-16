@@ -30,7 +30,6 @@ private struct WheelEventInfo: Sendable {
     let scrollingDeltaX: Double
     let scrollingDeltaY: Double
     let hasPreciseDeltas: Bool
-    let resetsAccumulator: Bool
     let mouseX: Double
     let mouseY: Double
 
@@ -40,9 +39,6 @@ private struct WheelEventInfo: Sendable {
         scrollingDeltaX = Double(event.scrollingDeltaX)
         scrollingDeltaY = Double(event.scrollingDeltaY)
         hasPreciseDeltas = event.hasPreciseScrollingDeltas
-        resetsAccumulator = event.phase == .began
-            || event.phase == .ended
-            || event.phase == .cancelled
         let point = NSEvent.mouseLocation
         mouseX = Double(point.x)
         mouseY = Double(point.y)
@@ -70,8 +66,8 @@ private final class KeyPanel: NSPanel {
 /// NSScreen.visibleFrame, which already excludes the Dock and menu bar.
 @MainActor
 final class PanelWindow {
-    /// Toolbar + card row fit comfortably in 316pt.
-    private static let panelHeight: CGFloat = 316
+    /// Toolbar + card row fit comfortably in 326pt.
+    private static let panelHeight: CGFloat = 326
 
     private let panel: KeyPanel
     private let viewModel: PanelViewModel
@@ -81,8 +77,6 @@ final class PanelWindow {
     private var globalWheelMonitor: Any?
     private var localWheelMonitor: Any?
     private var shownAt = Date.distantPast
-    private var wheelAccumulator: CGFloat = 0
-    private var lastWheelStep = Date.distantPast
     private var isShowing = false
     private var hideGeneration = 0
 
@@ -107,11 +101,11 @@ final class PanelWindow {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         let effect = NSVisualEffectView(frame: frame)
-        effect.material = .popover
+        effect.material = .hudWindow
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 16
+        effect.layer?.cornerRadius = 18
         effect.layer?.masksToBounds = true
         let hosting = NSHostingView(rootView: PanelRootView(vm: viewModel))
         hosting.wantsLayer = true
@@ -142,7 +136,7 @@ final class PanelWindow {
             panelHeight: Self.panelHeight,
             position: position
         )
-        let finalRect = rect.insetBy(dx: 8, dy: 0)
+        let finalRect = rect.insetBy(dx: 10, dy: 0)
         let slideOffset: CGFloat
         switch position {
         case "top": slideOffset = 14
@@ -157,8 +151,6 @@ final class PanelWindow {
         hideGeneration += 1
         isShowing = true
         shownAt = Date()
-        wheelAccumulator = 0
-        lastWheelStep = .distantPast
         NSApplication.shared.activate()
         NSRunningApplication.current.activate(options: [])
 
@@ -228,9 +220,9 @@ final class PanelWindow {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.isVisible else { return }
-                    // show() insets the window frame by 8pt; expand it back
+                    // show() insets the window frame by 10pt; expand it back
                     // so clicks on the visual edge do not count as "outside".
-                    if !self.panel.frame.insetBy(dx: -8, dy: 0).contains(NSEvent.mouseLocation) {
+                    if !self.panel.frame.insetBy(dx: -10, dy: 0).contains(NSEvent.mouseLocation) {
                         self.hide()
                     }
                 }
@@ -250,7 +242,7 @@ final class PanelWindow {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.isVisible else { return }
-                    _ = self.handleWheel(info)
+                    _ = self.handleGlobalWheel(info)
                 }
             }
         }
@@ -268,9 +260,10 @@ final class PanelWindow {
         }
         localWheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self, self.isVisible else { return event }
-            // Consume the wheel event so the horizontal ScrollView does not
-            // scroll on its own; selection is the only thing that moves.
-            return self.handleWheel(WheelEventInfo(event)) ? nil : event
+            // Let native horizontal trackpad swipes (and DetailOverlay vertical
+            // scroll) flow straight into NSScrollView; only intercept vertical
+            // scroll over the card strip to project it horizontally.
+            return self.handleLocalWheel(WheelEventInfo(event)) ? nil : event
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
@@ -316,42 +309,79 @@ final class PanelWindow {
         return NSScreen.screens.first { $0.frame.contains(point) }
     }
 
-    // MARK: - Wheel
+    // MARK: - Wheel & Trackpad
 
-    /// One wheel "step" moves the selection exactly like Left/Right.
-    /// Trackpad events carry pixel-based `scrollingDelta` values while mouse
-    /// wheels use discrete `delta` ticks; separate thresholds + gesture phase
-    /// resets keep trackpad swipes crisp without sluggish inertia carryover.
-    private func handleWheel(_ info: WheelEventInfo) -> Bool {
+    private func scrollInput(from info: WheelEventInfo) -> PanelScrollInput {
+        PanelScrollInput(
+            scrollingDeltaX: CGFloat(info.scrollingDeltaX),
+            scrollingDeltaY: CGFloat(info.scrollingDeltaY),
+            deltaX: CGFloat(info.deltaX),
+            deltaY: CGFloat(info.deltaY),
+            hasPreciseScrollingDeltas: info.hasPreciseDeltas,
+            naturalVerticalProjection: viewModel.settings.wheelDirection == "natural",
+            isDetailOpen: viewModel.state.detailClipId != nil
+        )
+    }
+
+    /// Returns true when the event was consumed (projected into horizontal
+    /// scroll); returns false to let AppKit / SwiftUI handle it natively.
+    private func handleLocalWheel(_ info: WheelEventInfo) -> Bool {
         guard panel.frame.contains(NSPoint(x: info.mouseX, y: info.mouseY)) else {
             return false
         }
-        if info.resetsAccumulator {
-            wheelAccumulator = 0
+        switch PanelScrollPlanner.planLocal(for: scrollInput(from: info)) {
+        case .passThrough, .none:
+            return false
+        case .scrollHorizontally(let deltaX):
+            return scrollCardStrip(by: deltaX)
         }
-        let primary: Double
-        let threshold: CGFloat
-        if info.hasPreciseDeltas {
-            primary = abs(info.scrollingDeltaX) > abs(info.scrollingDeltaY)
-                ? info.scrollingDeltaX : info.scrollingDeltaY
-            threshold = 26
-        } else {
-            primary = abs(info.deltaX) > abs(info.deltaY) ? info.deltaX : info.deltaY
-            threshold = 0.5
+    }
+
+    private func handleGlobalWheel(_ info: WheelEventInfo) -> Bool {
+        guard panel.frame.contains(NSPoint(x: info.mouseX, y: info.mouseY)) else {
+            return false
         }
-        guard abs(primary) > 0.001 else { return false }
+        guard let deltaX = PanelScrollPlanner.globalHorizontalDelta(for: scrollInput(from: info)) else {
+            return false
+        }
+        return scrollCardStrip(by: deltaX)
+    }
 
-        wheelAccumulator += CGFloat(primary)
-        let now = Date()
-        guard now.timeIntervalSince(lastWheelStep) >= 0.055,
-              abs(wheelAccumulator) >= threshold else { return true }
-
-        var direction = wheelAccumulator > 0 ? -1 : 1
-        if viewModel.settings.wheelDirection == "natural" { direction = -direction }
-        viewModel.move(direction)
-        wheelAccumulator = 0
-        lastWheelStep = now
+    @discardableResult
+    private func scrollCardStrip(by deltaX: CGFloat) -> Bool {
+        guard let contentView = panel.contentView,
+              let scrollView = Self.findHorizontalScrollView(in: contentView),
+              let documentView = scrollView.documentView else {
+            return false
+        }
+        let clipView = scrollView.contentView
+        let maxX = max(0, documentView.bounds.width - clipView.bounds.width)
+        guard maxX > 0 else { return true }
+        let targetX = min(max(clipView.bounds.origin.x + deltaX, 0), maxX)
+        if abs(targetX - clipView.bounds.origin.x) >= 0.01 {
+            clipView.scroll(to: NSPoint(x: targetX, y: clipView.bounds.origin.y))
+            scrollView.reflectScrolledClipView(clipView)
+        }
         return true
+    }
+
+    private static func findHorizontalScrollView(in root: NSView) -> NSScrollView? {
+        var candidates: [NSScrollView] = []
+        var stack: [NSView] = [root]
+        while let view = stack.popLast() {
+            if let sv = view as? NSScrollView {
+                candidates.append(sv)
+            }
+            stack.append(contentsOf: view.subviews)
+        }
+        // Prefer the scroll view whose document overflows horizontally (the card strip).
+        if let horizontal = candidates.first(where: { sv in
+            let docWidth = sv.documentView?.bounds.width ?? 0
+            return docWidth > sv.contentView.bounds.width + 1
+        }) {
+            return horizontal
+        }
+        return candidates.max { $0.bounds.width < $1.bounds.width }
     }
 
     // MARK: - Keyboard

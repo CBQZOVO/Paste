@@ -82,14 +82,21 @@ public final class ClipStore {
                 // GLOB gives real glob semantics: `*` = any run, `?` =
                 // exactly one character, `%`/`_` are literal. Full-string
                 // match; use `*x*` for a substring search.
-                sql += " AND text GLOB ?"
+                sql += " AND (text GLOB ? OR files GLOB ? OR source_name GLOB ?)"
+                args.append(.text(search))
+                args.append(.text(search))
                 args.append(.text(search))
             case "regex":
-                sql += " AND text REGEXP ?"
+                sql += " AND (text REGEXP ? OR files REGEXP ? OR source_name REGEXP ?)"
+                args.append(.text(search))
+                args.append(.text(search))
                 args.append(.text(search))
             default:
-                sql += " AND text LIKE '%' || ? || '%' ESCAPE '\\'"
-                args.append(.text(Self.escapeLike(search)))
+                let escaped = Self.escapeLike(search)
+                sql += " AND (text LIKE '%' || ? || '%' ESCAPE '\\' OR files LIKE '%' || ? || '%' ESCAPE '\\' OR source_name LIKE '%' || ? || '%' ESCAPE '\\')"
+                args.append(.text(escaped))
+                args.append(.text(escaped))
+                args.append(.text(escaped))
             }
         }
         if let kind {

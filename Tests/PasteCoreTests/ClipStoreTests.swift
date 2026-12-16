@@ -60,6 +60,20 @@ final class ClipStoreTests: XCTestCase {
         XCTAssertEqual(try store.listClips(search: "a_b", limit: 100).compactMap(\.text), ["a_b"])
     }
 
+    func testSearchMatchesFilePathsAndSourceName() throws {
+        try store.insertClip(Clip(
+            kind: .file,
+            files: #"["/Users/demo/Desktop/季度报告.pdf"]"#,
+            sourceName: "Finder",
+            createdAt: 10
+        ))
+        try add("hello", at: 20, source: "Safari")
+
+        XCTAssertEqual(try store.listClips(search: "季度报告", limit: 100).count, 1)
+        XCTAssertEqual(try store.listClips(search: "Finder", limit: 100).count, 1)
+        XCTAssertEqual(try store.listClips(search: "Safari", limit: 100).count, 1)
+    }
+
     func testWildcardSearchMatchesGlobSemantics() throws {
         try add("alpha note", at: 1)
         try add("alpha", at: 2)

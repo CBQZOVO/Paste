@@ -25,6 +25,7 @@ final class ThumbnailCache {
 
     private let cache = NSCache<NSString, NSImage>()
     private let iconCache = NSCache<NSString, NSImage>()
+    private let fileIconCache = NSCache<NSString, NSImage>()
     private let sizeCache = NSCache<NSString, PixelSize>()
 
     private var missingPaths = Set<String>()
@@ -41,6 +42,7 @@ final class ThumbnailCache {
         // with fewer than countLimit entries.
         cache.totalCostLimit = 64 * 1024 * 1024
         iconCache.countLimit = 120
+        fileIconCache.countLimit = 120
         sizeCache.countLimit = 500
     }
 
@@ -58,6 +60,25 @@ final class ThumbnailCache {
     func cachedAppIcon(for path: String) -> NSImage? {
         guard !path.isEmpty else { return nil }
         return iconCache.object(forKey: path as NSString)
+    }
+
+    /// Cached macOS Finder icon for a file path (keyed by extension for regular
+    /// files so repeated file cards never hit LaunchServices on scroll).
+    func fileIcon(for path: String) -> NSImage {
+        let ext = (path as NSString).pathExtension.lowercased()
+        let key: NSString
+        if ext.isEmpty || ext == "app" || ext == "bundle" {
+            key = ("path:" + path) as NSString
+        } else {
+            key = ("ext:" + ext) as NSString
+        }
+        if let hit = fileIconCache.object(forKey: key) {
+            return hit
+        }
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        icon.size = NSSize(width: 24, height: 24)
+        fileIconCache.setObject(icon, forKey: key)
+        return icon
     }
 
     func isKnownMissing(_ path: String) -> Bool {
@@ -203,6 +224,7 @@ final class ThumbnailCache {
     func removeAll() {
         cache.removeAllObjects()
         iconCache.removeAllObjects()
+        fileIconCache.removeAllObjects()
         sizeCache.removeAllObjects()
         missingPaths.removeAll()
         for task in inFlightThumbnails.values { task.cancel() }

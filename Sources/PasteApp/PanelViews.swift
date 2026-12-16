@@ -67,8 +67,14 @@ struct PanelRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.clear)
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(PanelPalette.panelBorder(scheme), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .stroke(PanelPalette.panelHighlight(scheme), lineWidth: 0.5)
+                .padding(1)
                 .allowsHitTesting(false)
         }
         .overlay {
@@ -77,6 +83,7 @@ struct PanelRootView: View {
                     clip: clip,
                     onCopy: { vm.copySelected() },
                     onPaste: { vm.pasteSelected() },
+                    onPastePlain: { vm.pasteSelected(plain: true) },
                     onClose: { vm.closeDetail() }
                 )
                 .transition(.opacity.animation(.easeOut(duration: 0.14)))
@@ -123,7 +130,7 @@ private struct ToolbarView: View {
             HStack(spacing: 6) {
                 BoardTabButton(
                     title: "剪贴板",
-                    dotColor: vm.paused ? .orange : .red,
+                    dotColor: vm.paused ? .orange : .green,
                     active: vm.currentBoard == nil
                 ) {
                     vm.setBoard(nil)
@@ -154,6 +161,21 @@ private struct ToolbarView: View {
 
             HStack(spacing: 8) {
                 Spacer()
+                if let activeKind = vm.state.kindFilter, !moreOpen {
+                    Button { vm.setKind(nil) } label: {
+                        HStack(spacing: 4) {
+                            Text(Self.kindLabel(activeKind))
+                                .font(.system(size: 11, weight: .medium))
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .bold))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                }
                 if vm.paused {
                     Button { vm.onTogglePause?() } label: {
                         HStack(spacing: 4) {
@@ -175,8 +197,18 @@ private struct ToolbarView: View {
         }
         .font(.system(size: 12))
         .foregroundStyle(PanelPalette.primary(scheme))
-        .padding(.horizontal, 16)
-        .frame(height: 44)
+        .padding(.horizontal, 18)
+        .frame(height: 46)
+    }
+
+    private static func kindLabel(_ kind: ClipKind) -> String {
+        switch kind {
+        case .text: return "文本"
+        case .link: return "链接"
+        case .image: return "图片"
+        case .file: return "文件"
+        case .color: return "颜色"
+        }
     }
 }
 
@@ -233,18 +265,36 @@ private struct SearchFieldView: View {
                 .padding(.leading, 10)
                 .padding(.trailing, 6)
                 .frame(height: 28)
-                .frame(width: 196)
+                .frame(width: 220)
                 .background(PanelPalette.chip(scheme), in: Capsule())
                 .overlay(
                     Capsule().stroke(
-                        focused ? Color.accentColor.opacity(0.6) : PanelPalette.cardStroke(scheme),
+                        focused ? Color.accentColor.opacity(0.65) : PanelPalette.cardStroke(scheme),
                         lineWidth: 1
                     )
                 )
             } else {
-                ToolbarIconButton(systemName: "magnifyingglass", active: false) {
+                Button {
                     search.expanded = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11, weight: .medium))
+                        Text("搜索")
+                            .font(.system(size: 11.5))
+                        Text("/")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1)
+                            .background(PanelPalette.chip(scheme), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                    .foregroundStyle(PanelPalette.secondary(scheme))
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(PanelPalette.chip(scheme), in: Capsule())
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -473,6 +523,7 @@ private struct DetailOverlay: View {
     let clip: Clip
     let onCopy: () -> Void
     let onPaste: () -> Void
+    let onPastePlain: () -> Void
     let onClose: () -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -490,6 +541,9 @@ private struct DetailOverlay: View {
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button("复制", action: onCopy).buttonStyle(.borderless)
+                        if clip.kind == .text || clip.kind == .link {
+                            Button("纯文本", action: onPastePlain).buttonStyle(.borderless)
+                        }
                         Button("粘贴", action: onPaste).buttonStyle(.borderedProminent).controlSize(.small)
                         Button("关闭", action: onClose).buttonStyle(.borderless)
                     }
@@ -499,6 +553,54 @@ private struct DetailOverlay: View {
                             .padding(8)
                             .background(Checkerboard())
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    } else if clip.kind == .color, let rgb = parsedRGB(clip.text ?? "") {
+                        HStack(spacing: 16) {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color(red: rgb.r, green: rgb.g, blue: rgb.b))
+                                .frame(width: 120)
+                                .frame(maxHeight: .infinity)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(PanelPalette.cardStroke(scheme), lineWidth: 1)
+                                )
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text((clip.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased())
+                                    .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                                    .textSelection(.enabled)
+                                Text("RGB(\(Int(round(rgb.r * 255))), \(Int(round(rgb.g * 255))), \(Int(round(rgb.b * 255))))")
+                                    .font(.system(size: 13, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                Spacer()
+                            }
+                            .padding(.top, 4)
+                            Spacer()
+                        }
+                    } else if clip.kind == .file {
+                        let paths = ClipMedia.paths(from: clip.files)
+                        ScrollView(.vertical) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(paths, id: \.self) { path in
+                                    HStack(spacing: 8) {
+                                        Image(nsImage: ThumbnailCache.shared.fileIcon(for: path))
+                                            .resizable()
+                                            .interpolation(.high)
+                                            .scaledToFit()
+                                            .frame(width: 20, height: 20)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text((path as NSString).lastPathComponent)
+                                                .font(.system(size: 12.5, weight: .medium))
+                                            Text(path)
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .foregroundStyle(.secondary)
+                                                .textSelection(.enabled)
+                                        }
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     } else {
                         // fixedSize(horizontal: false) makes long lines
                         // (keys, URLs, base64) wrap at the available width
@@ -506,7 +608,7 @@ private struct DetailOverlay: View {
                         ScrollView(.vertical) {
                             Text(ClipFormatting.detailText(for: clip))
                                 .font(.system(size: 12.5, design: .monospaced))
-                                .lineSpacing(3)
+                                .lineSpacing(3.5)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .fixedSize(horizontal: false, vertical: true)
